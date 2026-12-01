@@ -160,7 +160,9 @@ test('HTTP routes: rules, inbox and sending an event whose id contains ":"',asyn
  assert.equal(created.active,true);
  await processEvent(env,'owner',igComment('C7','quero'));
  const status=await (await call('/api/automations')).json();
- assert.equal(status.autoReplyEnabled,false);assert.equal(status.counts.pendente,1);assert.equal(status.rules.length,1);
+ assert.equal(status.autoReplyEnabled,false);assert.equal(status.counts.pendente,1);
+ assert.equal(status.rules.filter(r=>String(r.id).startsWith('cws-ig-')).length,10);
+ assert.equal(status.rules.filter(r=>!String(r.id).startsWith('cws-ig-')).length,1);
  const meta=metaOK();
  try{
   const r=await call('/api/automations/events/'+encodeURIComponent('ig:C7')+'/send',{privateReply:'Só no privado.',publicReply:''});

@@ -12,11 +12,11 @@ import {askOfficialAI,providerStatus} from './official-ai.mjs';
 import {agentsRoute} from './agents.mjs';
 import {uploadMedia,listMedia,previewMedia,publicMedia} from './media.mjs';
 import {calendarRoute} from './calendar.mjs';
-import {automationsRoute} from './automations.mjs';
+import {automationsRoute,inboxRoute,inboxBearer,inboxOwner} from './automations.mjs';
 import {assistantRoute} from './assistant.mjs';
 import {metaReady,metaAccount,metaCampaigns,metaInsights} from './meta-ads.mjs';
 import {collectAds,historyAds,reviewsAds,decideAds} from './leonardo-ads.mjs';
-const features=env=>({authentication:authReady(env),database:!!env.DB,backups:!!env.BACKUPS,ai:!!((env.AI||env.ai)&&env.AI_MODEL),publishing:env.PUBLISHING_ENABLED==='true',scheduler:env.SCHEDULER_ENABLED==='true',providers:Object.fromEntries(PROVIDERS.map(p=>[p,providerReady(env,p)])),metaAds:{configured:metaReady(env),mode:'read-only'},media:!!env.MEDIA,automations:{autoReplyEnabled:env.CONVERSATIONS_AUTO_REPLY_ENABLED==='true'}});
+const features=env=>({authentication:authReady(env),database:!!env.DB,backups:!!env.BACKUPS,ai:!!((env.AI||env.ai)&&env.AI_MODEL),publishing:env.PUBLISHING_ENABLED==='true',scheduler:env.SCHEDULER_ENABLED==='true',providers:Object.fromEntries(PROVIDERS.map(p=>[p,providerReady(env,p)])),metaAds:{configured:metaReady(env),mode:'read-only'},media:!!env.MEDIA,automations:{autoReplyEnabled:env.CONVERSATIONS_AUTO_REPLY_ENABLED==='true',inboxDraftTokenConfigured:typeof env.INBOX_DRAFT_TOKEN==='string'&&env.INBOX_DRAFT_TOKEN.length>=32}});
 export async function handle(request,env){
  const url=new URL(request.url),path=url.pathname,method=request.method;
  try{
@@ -40,6 +40,18 @@ export async function handle(request,env){
   }
   if(path==='/api/auth/login'&&method==='GET')return await login(request,env);
   if(path==='/api/auth/callback'&&method==='GET')return await callback(request,env);
+  // Caixa do projeto Claude: o token só entra aqui. Não autentica envio, publicação nem aprovação.
+  if(path==='/api/inbox'||path.startsWith('/api/inbox/')){
+   if(method==='POST'){
+    if(await inboxBearer(request,env)){if(!request.headers.get('Content-Type')?.startsWith('application/json'))fail(415,'Envie JSON.')}
+    else sameOrigin(request,env);
+   }
+   const inboxUser=await inboxOwner(request,env);
+   database(env);
+   const inboxResult=await inboxRoute(env,inboxUser,request,url,path,method,body);
+   if(inboxResult==null)fail(404,'Rota não encontrada.');
+   return json(inboxResult);
+  }
   const user=await identity(request,env),owner=user.sub;
   // Upload de foto: corpo binário JPEG, com verificação de origem própria (não é JSON).
   if(path==='/api/media'&&method==='POST'){database(env);return json(await uploadMedia(request,env,owner),201)}

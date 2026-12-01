@@ -5,8 +5,8 @@
 // - Provedores pagos (OpenAI, Gemini, xAI, Anthropic) só são chamados com
 //   LEONARDO_EXTERNAL_AI_ENABLED=true E o provedor listado em LEONARDO_AI_ALLOWED_PROVIDERS.
 // - Toda resposta é validada no servidor contra o schema, mesmo com saída estruturada nativa.
-// - Ferramentas são declaradas com schema de argumentos e efeito. Nesta fase só existem
-//   ferramentas de LEITURA: nenhum agente publica, envia mensagens ou altera aprovações.
+// - Ferramentas são declaradas com schema de argumentos e efeito. Os efeitos aceitos aqui
+//   são leitura e rascunho: nenhum agente publica, envia mensagens ou aprova envio.
 // - Cada chamada é contada (quota diária) e registrada em ai_usage, sem prompts nem respostas.
 import {fail,AppError} from './security.mjs';
 import {quota,statement,now} from './store.mjs';
@@ -160,7 +160,7 @@ export async function runAgent(env,owner,{provider='workers-ai',purpose,system,i
   const catalog=tools.map(t=>({nome:t.name,descricao:t.description,argumentos:t.parameters,efeito:t.effect}));
   for(let step=0;step<maxSteps;step++){
    const {data}=await generateStructured(env,owner,{provider,purpose:purpose+':passo',schemaName:'acao_do_agente',maxTokens:400,
-    system:system+'\n\nVocê pode consultar ferramentas de leitura antes de responder. Use uma ferramenta somente quando ela trouxer informação necessária. Quando já tiver o suficiente, escolha "responder".',
+    system:system+'\n\nVocê pode usar as ferramentas declaradas antes de responder. Nenhuma delas publica, envia mensagens, aprova envio ou liga resposta automática. Use uma ferramenta somente quando ela for necessária. Quando já tiver o suficiente, escolha "responder".',
     input:{tarefa:input,ferramentas:catalog,resultados_anteriores:trace},schema:envelope});
    if(data.acao==='responder'||data.ferramenta==='nenhuma')break;
    const tool=byName.get(data.ferramenta);

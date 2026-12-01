@@ -19,7 +19,12 @@ function fill(r){
  $('ruleId').value=r.id||'';$('name').value=r.name||'';$('channel').value=r.channel||'instagram';$('source').value=r.source||'comentario';
  $('keywords').value=Array.isArray(r.keywords)?r.keywords.join(', '):(r.keywords||'');$('matchMode').value=r.matchMode||'contem';$('mode').value=r.mode||'aprovacao';
  $('priority').value=r.priority||100;$('publicReply').value=r.publicReply||'';$('privateReply').value=r.privateReply||'';$('active').checked=!!r.active;
- $('formTitle').textContent=r.id?'Editar regra':'Nova regra';togglePublic();
+ $('formTitle').textContent=r.id?'Editar regra':'Nova regra';togglePublic();lockCwsMode();
+}
+function lockCwsMode(){
+ const locked=String($('ruleId').value||'').startsWith('cws-ig-');
+ for(const value of ['automatico','rascunho']){const option=$('mode').querySelector('option[value="'+value+'"]');if(option)option.disabled=locked}
+ if(locked)$('mode').value='aprovacao';
 }
 function togglePublic(){$('publicWrap').hidden=$('source').value==='dm'}
 $('source').onchange=togglePublic;
@@ -35,7 +40,7 @@ async function load(){
    const toggle=node('button',{class:'ghost',type:'button',text:r.active?'Desativar':'Ativar'});
    toggle.onclick=async()=>{toggle.disabled=true;try{await api('/api/automations/rules',{...r,active:!r.active});await load()}catch(e){$('formMsg').textContent=e.message}finally{toggle.disabled=false}};
    return node('div',{class:'entry'},[node('h3',{text:r.name}),
-    node('span',{class:'chip '+(r.active?'on':'off'),text:r.active?'ativa':'inativa'}),node('span',{class:'chip',text:r.channel}),node('span',{class:'chip',text:r.source==='dm'?'DM':'comentário'}),node('span',{class:'chip'+(r.mode==='automatico'?' warn':''),text:MODE[r.mode]}),
+    node('span',{class:'chip '+(r.active?'on':'off'),text:r.active?'ativa':'inativa'}),node('span',{class:'chip',text:r.channel}),node('span',{class:'chip',text:r.source==='dm'?'DM':'comentário'}),node('span',{class:'chip'+(r.mode==='automatico'?' warn':''),text:MODE[r.mode]}),r.approvalLocked?node('span',{class:'chip',text:'aprovação travada'}):null,
     node('p',{class:'muted',text:'Gatilhos: '+r.keywords.join(', ')}),node('div',{class:'actions'},[edit,toggle])]);
   }):[node('p',{class:'muted',text:'Nenhuma regra ainda.'})]));
   renderTabs();await loadEvents();
@@ -55,6 +60,12 @@ function eventCard(ev){
  const pub=ev.source==='comentario'?node('textarea',{value:ev.publicReply,maxLength:1000,disabled:!sendable,'aria-label':'Resposta pública'}):null;
  const priv=node('textarea',{value:ev.privateReply,maxLength:1000,disabled:!sendable,'aria-label':'Resposta privada'});
  const msg=node('p',{class:'muted',role:'status'});
+ const draft=node('button',{class:'ghost',type:'button',text:'Salvar rascunho',disabled:!sendable});
+ draft.onclick=async()=>{
+  draft.disabled=true;msg.textContent='Salvando rascunho…';
+  try{const r=await api(`/api/automations/events/${encodeURIComponent(ev.id)}/draft`,{publicReply:pub?pub.value:'',privateReply:priv.value});msg.textContent=r.sent?'Resultado inesperado.':'Rascunho salvo. Nada foi enviado.';await load()}
+  catch(e){msg.textContent=e.message;draft.disabled=false}
+ };
  const send=node('button',{type:'button',text:'Enviar',disabled:!sendable});
  send.onclick=async()=>{
   if(!confirmSend(ev,pub,priv))return;
@@ -71,7 +82,7 @@ function eventCard(ev){
   node('div',{class:'quote',text:ev.text}),
   ev.error?node('p',{class:'muted notice',text:ev.error}):null,
   pub?node('label',{text:'Resposta pública'}):null,pub,node('label',{text:'Resposta privada'}),priv,
-  node('div',{class:'actions'},[send,ignore]),msg]);
+  node('div',{class:'actions'},[draft,send,ignore]),msg]);
 }
 function confirmSend(ev,pub,priv){
  const parts=[pub&&pub.value.trim()?'resposta pública':null,priv.value.trim()?'mensagem privada':null].filter(Boolean);

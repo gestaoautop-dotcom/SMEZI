@@ -1,19 +1,20 @@
-// Assistente do Leonardo: tarefas com respostas estruturadas (JSON Schema) e ferramentas de leitura.
-// Nada é salvo, aprovado, publicado ou enviado por aqui: o resultado volta para a interface,
-// onde a pessoa decide o que usar. Só o registro de uso (ai_usage) é gravado.
+// Assistente do Leonardo: tarefas com respostas estruturadas (JSON Schema) e ferramentas.
+// As ferramentas leem ou gravam rascunho de resposta. Nenhuma publica, envia, aprova envio
+// ou liga resposta automática. O texto sugerido volta para revisão humana.
+// Só o registro de uso (ai_usage) e o rascunho explícito são gravados.
 import {fail} from './security.mjs';
 import {statement} from './store.mjs';
 import {runAgent,generateStructured,providerAvailability,PROVIDER_IDS} from './ai-runtime.mjs';
 import {PLATFORMS,TEXT_LIMITS} from './platforms.mjs';
 import {authorMemories} from './ai.mjs';
 import {calendar} from './calendar.mjs';
-import {listRules,validateRule} from './automations.mjs';
+import {listRules,listEvents,saveDraft,validateRule} from './automations.mjs';
 
 const str=(v,max)=>typeof v==='string'?v.trim().slice(0,max):'';
 const day=/^\d{4}-\d{2}-\d{2}$/;
 const obj=(properties,extra={})=>({type:'object',additionalProperties:false,required:Object.keys(properties),properties,...extra});
 
-// ---------- Ferramentas (somente leitura) ----------
+// ---------- Ferramentas (leitura ou rascunho; nenhuma envia) ----------
 export const TOOLS=[
  {name:'buscar_memorias',effect:'leitura',description:'Busca memórias autorais e notas verificadas da marca por termos. Use para fatos, voz e projetos reais.',
   parameters:obj({consulta:{type:'string',maxLength:200}}),
@@ -36,10 +37,29 @@ export const TOOLS=[
    const result=await calendar(env,owner,{from:args.inicio+'T00:00:00Z',to:args.fim+'T23:59:59Z'});
    return {itens:result.batches.map(b=>({data:b.plannedAt.slice(0,16),titulo:b.title,redes:b.items.map(i=>i.platform)}))};
   }},
- {name:'regras_automacao',effect:'leitura',description:'Lista as regras de resposta por palavra-gatilho já existentes, para não criar duplicadas.',
+ {name:'regras_automacao',effect:'leitura',description:'Lista as regras de resposta por palavra-gatilho já existentes, para não criar duplicadas. Não altera o modo nem envia.',
   parameters:obj({}),
-  async run(env,owner){return {regras:(await listRules(env,owner)).map(r=>({nome:r.name,canal:r.channel,origem:r.source,palavras:r.keywords,ativa:r.active}))}}}
+  async run(env,owner){return {regras:(await listRules(env,owner)).map(r=>({nome:r.name,canal:r.channel,origem:r.source,palavras:r.keywords,ativa:r.active,modo:r.mode,aprovacaoTravada:r.approvalLocked}))}}},
+ {name:'caixa_de_entrada',effect:'leitura',description:'Lista comentários e DMs recebidos. Não envia, não publica e não aprova.',
+  parameters:obj({status:{type:'string',maxLength:40},limite:{type:'integer',minimum:1,maximum:50}}),
+  async run(env,owner,args){
+   const events=await listEvents(env,owner,args.status);
+   return {eventos:events.slice(0,args.limite).map(inboxItem),total:events.length};
+  }},
+ {name:'fila_aprovacao',effect:'leitura',description:'Lista somente a fila de aprovação (status pendente). Não aprova e não envia.',
+  parameters:obj({}),
+  async run(env,owner){
+   const events=await listEvents(env,owner,'pendente');
+   return {fila:events.map(inboxItem)};
+  }},
+ {name:'salvar_rascunho_resposta',effect:'rascunho',description:'Grava o texto público e/ou privado de um comentário ou DM já recebido. Não envia, não publica, não aprova e não liga resposta automática.',
+  parameters:obj({id:{type:'string',maxLength:300},resposta_publica:{type:'string',maxLength:1000},resposta_privada:{type:'string',maxLength:1000}}),
+  async run(env,owner,args){
+   const saved=await saveDraft(env,owner,args.id,{publicReply:args.resposta_publica,privateReply:args.resposta_privada});
+   return {id:saved.id,status:saved.status,salvo:true,enviado:false,publicado:false,aprovado:false};
+  }}
 ];
+const inboxItem=event=>({id:event.id,canal:event.channel,origem:event.source,nome:event.senderName,texto:event.text,status:event.status,respostaPublica:event.publicReply,respostaPrivada:event.privateReply,recebidoEm:event.receivedAt,erro:event.error||''});
 
 // ---------- Tarefas ----------
 const BASE=`Você é o Leonardo, editor de conteúdo da marca. Escreva em português do Brasil, com linguagem humana, clara e específica.
@@ -106,6 +126,17 @@ export const TASKS={
    const rule=validateRule({name:data.nome,channel:data.canal,source:data.origem,keywords:data.palavras_chave,matchMode:data.correspondencia,publicReply:data.origem==='dm'?'':data.resposta_publica,privateReply:data.resposta_privada,mode:'aprovacao',active:false});
    return {...data,regra:rule};
   }
+ },
+ caixa_entrada:{
+  label:'Ler a caixa e salvar rascunho',tools:['caixa_de_entrada','fila_aprovacao','salvar_rascunho_resposta','regras_automacao'],maxTokens:1200,
+  system:BASE+'\nTarefa: ler comentários e DMs e, só se a entrada pedir, gravar um rascunho com salvar_rascunho_resposta. Você não envia, não publica, não aprova envio e não liga resposta automática. Se o texto final ainda não existir, mantenha o marcador [PLACEHOLDER — texto ainda não escrito]. Não invente oferta, preço, cliente ou resultado.',
+  schema:obj({
+   lidos:{type:'integer',minimum:0,maximum:200},
+   rascunhos_salvos:{type:'array',maxItems:20,items:{type:'string',maxLength:300}},
+   observacoes:{type:'string',maxLength:1000}
+  }),
+  input(e){return {pedido:str(e?.pedido,2000)||'Listar a fila de aprovação. Não enviar.'}},
+  finish(data){return {...data,sent:false,published:false,approved:false,autoReplyEnabled:false}}
  }
 };
 
@@ -119,7 +150,7 @@ export async function runAssistant(env,owner,body){
  const result=useTools
   ?await runAgent(env,owner,{provider,purpose:'assistente:'+body.tarefa,system:task.system,input,schema:task.schema,schemaName:body.tarefa,tools,maxSteps:3,maxTokens:task.maxTokens})
   :{...await generateStructured(env,owner,{provider,purpose:'assistente:'+body.tarefa,system:task.system,input,schema:task.schema,schemaName:body.tarefa,maxTokens:task.maxTokens}),toolCalls:[]};
- return {tarefa:body.tarefa,provider:result.provider,model:result.model,toolCalls:result.toolCalls,resultado:task.finish(result.data,input),saved:false,published:false};
+ return {tarefa:body.tarefa,provider:result.provider,model:result.model,toolCalls:result.toolCalls,resultado:task.finish(result.data,input),saved:false,published:false,sent:false};
 }
 
 export async function assistantRoute(env,owner,request,url,path,method,body){

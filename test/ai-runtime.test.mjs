@@ -86,7 +86,8 @@ test('agent tool loop: reads through declared tools, invalid arguments are repor
  assert.equal(r.toolCalls.length,2);
  assert.match(calls[1].messages[1].content,/Argumentos inválidos/);
  assert.match(calls[3].messages[1].content,/resultados_das_ferramentas/);
- assert.ok(TOOLS.every(t=>t.effect==='leitura'));
+ assert.ok(TOOLS.every(t=>t.effect==='leitura'||t.effect==='rascunho'));
+ assert.equal(TOOLS.filter(t=>t.effect==='rascunho').map(t=>t.name).join(','),'salvar_rascunho_resposta');
 });
 
 test('assistant endpoint: captions per network respect limits; suggested rule is validated and NOT saved',async()=>{
