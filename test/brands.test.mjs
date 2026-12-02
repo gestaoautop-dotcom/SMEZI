@@ -87,20 +87,25 @@ test('connecting the ZAC Page leaves the CWS Page untouched',async()=>{
  assert.equal((await connection(env,'owner','facebook')).token,'cws-page');
 });
 
-test('LinkedIn company page needs the explicit flag and asks w_organization_social',async()=>{
+const ORG={LINKEDIN_ORGANIZATION_POSTING:'true',LINKEDIN_ORG_CLIENT_ID:'li-org-app',LINKEDIN_ORG_CLIENT_SECRET:'li-org-secret'};
+test('LinkedIn company page needs the explicit flag, its own app and w_organization_social',async()=>{
  await assert.rejects(()=>connect(fixture(),'owner','linkedin','zac'),/LINKEDIN_ORGANIZATION_POSTING/);
- const env=fixture({LINKEDIN_ORGANIZATION_POSTING:'true'});
+ await assert.rejects(()=>connect(fixture({LINKEDIN_ORGANIZATION_POSTING:'true'}),'owner','linkedin','zac'),/LINKEDIN_ORG_CLIENT_ID/);
+ const env=fixture(ORG);
  const link=await connect(env,'owner','linkedin','zac'),u=new URL(link.url);
  assert.ok(u.searchParams.get('scope').split(' ').includes('w_organization_social'));
+ assert.equal(u.searchParams.get('client_id'),'li-org-app','página de empresa usa o app próprio');
+ assert.equal(u.searchParams.get('redirect_uri'),env.APP_ORIGIN+'/api/social/linkedin/callback');
  const state=await verify(env,decodeURIComponent(link.cookie.split(';')[0].split('=').slice(1).join('=')),'social-oauth');
  assert.equal(state.brand,'zac');
  const cws=new URL((await connect(env,'owner','linkedin')).url);
  assert.ok(!cws.searchParams.get('scope').includes('w_organization_social'),'LinkedIn pessoal da CWS continua igual');
+ assert.equal(cws.searchParams.get('client_id'),'li-app','CWS continua no app principal');
  await assert.rejects(()=>connect(env,'owner','x','zac'),/apenas Instagram/);
 });
 
 test('ZAC job uses the ZAC connection and posts as the organization',async()=>{
- const env=fixture({LINKEDIN_ORGANIZATION_POSTING:'true'});
+ const env=fixture(ORG);
  await sync(env,'owner',{memories:[],ideas:[],posts:[post()]});await approve(env,'owner','p1');await heartbeat(env);
  await insertConnection(env,'linkedin','person-1',{access_token:'cws-personal'});
  await insertConnection(env,'linkedin@zac','987654',{access_token:'zac-org',auth_mode:'linkedin_organization'});
@@ -135,7 +140,7 @@ test('API lists brands and filters channels by brand',async()=>{
 });
 
 test('LinkedIn callback for ZAC stores linkedin@zac and keeps the CWS personal connection',async()=>{
- const env=fixture({LINKEDIN_ORGANIZATION_POSTING:'true'});
+ const env=fixture(ORG);
  await insertConnection(env,'linkedin','person-1',{access_token:'cws-personal'});
  const link=await connect(env,'owner','linkedin','zac'),state=new URL(link.url).searchParams.get('state'),oauth=link.cookie.split(';')[0];
  const req=()=>new Request(env.APP_ORIGIN+'/api/social/linkedin/callback?state='+state+'&code=c',{headers:{Cookie:oauth}});
@@ -143,6 +148,8 @@ test('LinkedIn callback for ZAC stores linkedin@zac and keeps the CWS personal c
  try{await assert.rejects(()=>socialCallback(req(),env,'owner','linkedin'),/w_organization_social/)}finally{m.restore()}
  m=mockFetch([['oauth/v2/accessToken',{access_token:'zac-org',expires_in:5184000,scope:'openid,profile,w_member_social,w_organization_social'}]]);
  try{assert.equal((await socialCallback(req(),env,'owner','linkedin')).status,302)}finally{m.restore()}
+ const exchange=m.calls.find(c=>c.url.includes('oauth/v2/accessToken'));
+ assert.ok(String(exchange.body||'').includes('client_id=li-org-app'),'troca de código usa o app da página de empresa');
  const zac=await connection(env,'owner','linkedin@zac');assert.deepEqual([zac.accountId,zac.mode,zac.token],['987654','linkedin_organization','zac-org']);
  assert.equal((await connection(env,'owner','linkedin')).token,'cws-personal');
  assert.ok(!m.calls.some(c=>c.url.includes('userinfo')),'página de empresa não usa o perfil pessoal');
