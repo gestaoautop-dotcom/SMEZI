@@ -39,12 +39,20 @@ export function linkedinOrganizationMode(env,b){
  if(env.LINKEDIN_ORGANIZATION_POSTING!=='true')fail(503,'Publicação em página de empresa do LinkedIn desativada. Ative LINKEDIN_ORGANIZATION_POSTING=true somente após a aprovação da Community Management API.');
  return true;
 }
+// Página de empresa usa um app LinkedIn próprio (o LinkedIn não libera Community Management num app que já tem "Share").
+// Mesmo redirect URI do app principal: /api/social/linkedin/callback precisa estar cadastrado nos dois apps.
+export function linkedinOrganizationApp(env,c){
+ const clientId=env.LINKEDIN_ORG_CLIENT_ID,clientSecret=env.LINKEDIN_ORG_CLIENT_SECRET;
+ if(!clientId||!clientSecret)fail(503,'Configure LINKEDIN_ORG_CLIENT_ID e LINKEDIN_ORG_CLIENT_SECRET (app LinkedIn com Community Management API).');
+ return {...c,clientId,clientSecret};
+}
 export async function connect(env,owner,provider,brandId=DEFAULT_BRAND){
- const b=brand(env,brandId),c=providerConfig(env,provider),state=random(),verifier=random()+random();
+ const b=brand(env,brandId),state=random(),verifier=random()+random();let c=providerConfig(env,provider);
  if(provider==='facebook')fail(400,'A Página do Facebook é conectada a partir do Instagram da marca.');
  if(b.id!==DEFAULT_BRAND&&!['instagram','linkedin'].includes(provider))fail(400,'Nesta versão, outras marcas conectam apenas Instagram, Página do Facebook e LinkedIn.');
  if(provider==='instagram'&&!b.instagramUsername)fail(503,'Informe instagramUsername da marca '+b.label+' em LEONARDO_BRANDS.');
  const organization=provider==='linkedin'&&linkedinOrganizationMode(env,b);
+ if(organization)c=linkedinOrganizationApp(env,c);
  const signed=await sign(env,{sub:owner,provider,brand:b.id,state,verifier},'social-oauth',600);
  const url=provider==='instagram'?new URL(unifiedInstagramAuthorize(env,state)):new URL(c.auth);
  if(provider!=='instagram')url.search=new URLSearchParams({client_id:c.clientId,redirect_uri:redirectURI(env,provider),response_type:'code',state,scope:organization?c.scope+' w_organization_social':c.scope});
@@ -59,12 +67,13 @@ async function longLived(provider,c,token){
  return {...token,...await externalJSON(url.href)};
 }
 export async function socialCallback(request,env,owner,provider){
- const c=providerConfig(env,provider),url=new URL(request.url);
+ let c=providerConfig(env,provider);const url=new URL(request.url);
  if(provider==='instagram')await audit(env,owner,'instagram_oauth','callback_received');
  const state=await verify(env,cookies(request)['__Host-smezi_oauth']||'','social-oauth');
  if(state.sub!==owner||state.provider!==provider||state.state!==url.searchParams.get('state')||!url.searchParams.get('code'))fail(400,'Conexão expirada ou não autorizada.');
  const b=brand(env,state.brand||DEFAULT_BRAND),key=connectionKey(provider,b.id);
  const organization=provider==='linkedin'&&linkedinOrganizationMode(env,b);
+ if(organization)c=linkedinOrganizationApp(env,c);
  let token=provider==='instagram'?await exchangeUnifiedInstagram(env,url.searchParams.get('code')):await externalJSON(c.token,tokenOptions(c,provider,{grant_type:'authorization_code',code:url.searchParams.get('code'),redirect_uri:redirectURI(env,provider),...(provider==='x'?{code_verifier:state.verifier}:{})}));
  if(!token.access_token)fail(502,'O provedor não forneceu credenciais.');
  if(provider==='instagram')await audit(env,owner,'instagram_oauth','token_exchanged');

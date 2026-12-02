@@ -22,6 +22,9 @@ Nada disto é segredo. Tokens continuam criptografados com `TOKEN_ENCRYPTION_KEY
 ```
 LEONARDO_BRANDS={"zac":{"label":"ZAC Assessoria","instagramUsername":"USUARIO_INSTAGRAM_DA_ZAC","facebookPageId":"ID_DA_PAGINA_ZAC","linkedinOrganizationId":"ID_DA_PAGINA_LINKEDIN_ZAC"}}
 LINKEDIN_ORGANIZATION_POSTING=false
+LINKEDIN_ORG_CLIENT_ID=...      (app "Leonardo ZAC")
+LINKEDIN_ORG_CLIENT_SECRET=...  (segredo)
+LINKEDIN_VERSION=202611
 ```
 
 - `instagramUsername`: usuário da conta profissional da ZAC, sem @. Obrigatório para conectar o Instagram da ZAC.
@@ -33,7 +36,11 @@ LINKEDIN_ORGANIZATION_POSTING=false
 
 1. **Meta**: no Business Manager, garanta que a conta usada no login tem acesso ao Instagram e à Página da ZAC. Ao clicar em *Conectar conta* com a marca ZAC ativa, marque os ativos da ZAC na tela da Meta. O Leonardo só grava a conta cujo usuário for igual a `instagramUsername`; se a Meta liberar só a CWS, a conexão da ZAC é recusada.
 2. Depois do Instagram, conecte a **Página do Facebook** da ZAC (mesmo botão, canal Facebook). A Meta precisa confirmar que a Página está vinculada ao Instagram da ZAC.
-3. **LinkedIn**: no Developer Portal, peça o produto *Community Management API* para o aplicativo existente. A pessoa que autoriza precisa ser **ADMINISTRATOR** da página da ZAC. Após a aprovação, mude `LINKEDIN_ORGANIZATION_POSTING=true` e conecte o LinkedIn com a marca ZAC ativa.
+3. **LinkedIn**: o LinkedIn não libera a *Community Management API* num app que já tem outros produtos (o app "Leonardo SMEZI" tem *Share on LinkedIn*). Por isso a página de empresa usa um **app próprio** ("Leonardo ZAC", ligado e verificado pela página ZAC Assessoria):
+   - no app novo, em *Auth*, cadastre o redirect `https://smezi-content-engine.pages.dev/api/social/linkedin/callback` (o mesmo do app principal);
+   - na Cloudflare, adicione `LINKEDIN_ORG_CLIENT_ID` (texto) e `LINKEDIN_ORG_CLIENT_SECRET` (segredo) do app novo;
+   - depois da aprovação da Community Management API, mude `LINKEDIN_ORGANIZATION_POSTING=true` e conecte o LinkedIn com a marca ZAC ativa. Quem autoriza precisa ser **ADMINISTRATOR** da página.
+   O LinkedIn pessoal da CWS continua no app principal (`LINKEDIN_CLIENT_ID`).
 4. A publicação continua protegida pelas chaves já existentes: `PUBLISHING_ENABLED`, `SCHEDULER_ENABLED`, aprovação da versão exata e Worker de agendamento ativo.
 
 ## Limites desta versão
