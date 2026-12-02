@@ -3,6 +3,7 @@ import {statement,now,audit} from './store.mjs';
 import {unifiedInstagramConfig,unifiedInstagramAuthorize,exchangeUnifiedInstagram,identifyUnifiedInstagram} from './instagram-unified.mjs';
 import {findCwsFacebookPage} from './facebook-pages.mjs';
 import {PLATFORM_PROVIDER} from './platforms.mjs';
+import {DEFAULT_BRAND,brand,connectionKey,parseKey} from './brands.mjs';
 export const PROVIDERS=['x','linkedin','instagram','threads'];
 export const platformProvider=PLATFORM_PROVIDER;
 const config={
@@ -31,11 +32,22 @@ export function providerConfig(env,provider){
 }
 export function providerReady(env,provider){try{providerConfig(env,provider);return true}catch{return false}}
 const redirectURI=(env,provider)=>baseURL(env)+'/api/social/'+provider+'/callback';
-export async function connect(env,owner,provider){
- const c=providerConfig(env,provider),state=random(),verifier=random()+random();
- const signed=await sign(env,{sub:owner,provider,state,verifier},'social-oauth',600);
+// LinkedIn: página de empresa só com o produto Community Management aprovado e a chave ligada.
+export function linkedinOrganizationMode(env,b){
+ if(b.id===DEFAULT_BRAND&&!b.linkedinOrganizationId)return false;
+ if(!b.linkedinOrganizationId)fail(503,'Informe linkedinOrganizationId da marca '+b.label+' em LEONARDO_BRANDS.');
+ if(env.LINKEDIN_ORGANIZATION_POSTING!=='true')fail(503,'Publicação em página de empresa do LinkedIn desativada. Ative LINKEDIN_ORGANIZATION_POSTING=true somente após a aprovação da Community Management API.');
+ return true;
+}
+export async function connect(env,owner,provider,brandId=DEFAULT_BRAND){
+ const b=brand(env,brandId),c=providerConfig(env,provider),state=random(),verifier=random()+random();
+ if(provider==='facebook')fail(400,'A Página do Facebook é conectada a partir do Instagram da marca.');
+ if(b.id!==DEFAULT_BRAND&&!['instagram','linkedin'].includes(provider))fail(400,'Nesta versão, outras marcas conectam apenas Instagram, Página do Facebook e LinkedIn.');
+ if(provider==='instagram'&&!b.instagramUsername)fail(503,'Informe instagramUsername da marca '+b.label+' em LEONARDO_BRANDS.');
+ const organization=provider==='linkedin'&&linkedinOrganizationMode(env,b);
+ const signed=await sign(env,{sub:owner,provider,brand:b.id,state,verifier},'social-oauth',600);
  const url=provider==='instagram'?new URL(unifiedInstagramAuthorize(env,state)):new URL(c.auth);
- if(provider!=='instagram')url.search=new URLSearchParams({client_id:c.clientId,redirect_uri:redirectURI(env,provider),response_type:'code',state,scope:c.scope});
+ if(provider!=='instagram')url.search=new URLSearchParams({client_id:c.clientId,redirect_uri:redirectURI(env,provider),response_type:'code',state,scope:organization?c.scope+' w_organization_social':c.scope});
  if(provider==='x'){url.searchParams.set('code_challenge',await hash(verifier));url.searchParams.set('code_challenge_method','S256')}
  return {url:url.href,cookie:cookie('__Host-smezi_oauth',signed,600)};
 }
@@ -51,17 +63,24 @@ export async function socialCallback(request,env,owner,provider){
  if(provider==='instagram')await audit(env,owner,'instagram_oauth','callback_received');
  const state=await verify(env,cookies(request)['__Host-smezi_oauth']||'','social-oauth');
  if(state.sub!==owner||state.provider!==provider||state.state!==url.searchParams.get('state')||!url.searchParams.get('code'))fail(400,'Conexão expirada ou não autorizada.');
+ const b=brand(env,state.brand||DEFAULT_BRAND),key=connectionKey(provider,b.id);
+ const organization=provider==='linkedin'&&linkedinOrganizationMode(env,b);
  let token=provider==='instagram'?await exchangeUnifiedInstagram(env,url.searchParams.get('code')):await externalJSON(c.token,tokenOptions(c,provider,{grant_type:'authorization_code',code:url.searchParams.get('code'),redirect_uri:redirectURI(env,provider),...(provider==='x'?{code_verifier:state.verifier}:{})}));
  if(!token.access_token)fail(502,'O provedor não forneceu credenciais.');
  if(provider==='instagram')await audit(env,owner,'instagram_oauth','token_exchanged');
  if(provider!=='instagram')token=await longLived(provider,c,token);
  const headers={Authorization:'Bearer '+token.access_token};let account;
  if(provider==='x'){const result=await externalJSON('https://api.x.com/2/users/me',{headers});account={id:result.data?.id,label:result.data?.username}}
- if(provider==='linkedin'){const result=await externalJSON('https://api.linkedin.com/v2/userinfo',{headers});account={id:result.sub,label:result.name}}
+ if(provider==='linkedin'&&!organization){const result=await externalJSON('https://api.linkedin.com/v2/userinfo',{headers});account={id:result.sub,label:result.name}}
+ if(organization){
+  // O LinkedIn só aceita o post se a pessoa autorizada for ADMINISTRATOR da página (verificado pela própria API ao publicar).
+  if(!String(token.scope||'').split(/[ ,]+/).includes('w_organization_social'))fail(403,'O LinkedIn não concedeu w_organization_social. Confirme o produto Community Management no aplicativo.');
+  account={id:b.linkedinOrganizationId,label:b.label+' · página LinkedIn'};token={...token,auth_mode:'linkedin_organization'};
+ }
  if(provider==='threads'){const result=await externalJSON('https://graph.threads.net/v1.0/me?fields=id,username',{headers});account={id:result.id,label:result.username}}
  if(provider==='instagram'){
   let verified;
-  try{verified=await identifyUnifiedInstagram(env,token)}catch(err){
+  try{verified=await identifyUnifiedInstagram(env,token,{username:b.instagramUsername,allowCwsFallback:b.id===DEFAULT_BRAND})}catch(err){
    const reason=err.status===403?'permissions_or_token':err.status===409?'account_asset':err.status===502?'meta_graph_response':'verification_unknown';
    await audit(env,owner,'instagram_oauth','verification_failed_'+reason);
    throw err;
@@ -71,14 +90,16 @@ export async function socialCallback(request,env,owner,provider){
  }
  if(!account?.id)fail(502,'Não foi possível identificar a conta autorizada.');
  const expires=provider==='instagram'?token.valid_until:Date.now()+Math.max(0,Number(token.expires_in)||3600)*1000;
- await statement(env,'INSERT INTO connections(owner,provider,account_id,label,encrypted_token,expires_at,updated_at) VALUES(?,?,?,?,?,?,?) ON CONFLICT(owner,provider) DO UPDATE SET account_id=excluded.account_id,label=excluded.label,encrypted_token=excluded.encrypted_token,expires_at=excluded.expires_at,updated_at=excluded.updated_at',owner,provider,String(account.id),String(account.label||account.id),await seal(env,token,owner+':'+provider),expires,now()).run();
- await audit(env,owner,'connect',provider);
+ await statement(env,'INSERT INTO connections(owner,provider,account_id,label,encrypted_token,expires_at,updated_at) VALUES(?,?,?,?,?,?,?) ON CONFLICT(owner,provider) DO UPDATE SET account_id=excluded.account_id,label=excluded.label,encrypted_token=excluded.encrypted_token,expires_at=excluded.expires_at,updated_at=excluded.updated_at',owner,key,String(account.id),String(account.label||account.id),await seal(env,token,owner+':'+key),expires,now()).run();
+ await audit(env,owner,'connect',key);
  if(provider==='instagram')await audit(env,owner,'instagram_oauth','connection_saved');
  return new Response(null,{status:302,headers:{Location:baseURL(env)+'/#connections','Set-Cookie':cookie('__Host-smezi_oauth','',0),'Cache-Control':'no-store','Referrer-Policy':'no-referrer'}});
 }
-export async function connection(env,owner,provider){
- const row=await statement(env,'SELECT * FROM connections WHERE owner=? AND provider=?',owner,provider).first();if(!row)fail(409,'Conecte sua conta '+provider+' primeiro.');
- const token=await unseal(env,row.encrypted_token,owner+':'+provider);
+// key = rede ("instagram") para a CWS ou "rede@marca" ("instagram@zac") para as outras marcas.
+export async function connection(env,owner,key){
+ const {provider,brand:brandId}=parseKey(key);
+ const row=await statement(env,'SELECT * FROM connections WHERE owner=? AND provider=?',owner,key).first();if(!row)fail(409,'Conecte sua conta '+provider+(brandId===DEFAULT_BRAND?'':' da marca '+brandId)+' primeiro.');
+ const token=await unseal(env,row.encrypted_token,owner+':'+key);
  const meta=provider==='facebook'||token.auth_mode==='instagram_unified';
  if(meta){
   // Tokens do login Meta (Facebook Login for Business) não são renovados aqui: reconectar quando expirar.
@@ -95,7 +116,7 @@ export async function connection(env,owner,provider){
   else if(['threads','instagram'].includes(provider)&&row.expires_at>Date.now()){
    const url=new URL(provider==='threads'?'https://graph.threads.net/refresh_access_token':'https://graph.instagram.com/refresh_access_token');url.search=new URLSearchParams({grant_type:provider==='threads'?'th_refresh_token':'ig_refresh_token',access_token:token.access_token});fresh=await externalJSON(url.href);
   }else if(row.expires_at<Date.now())fail(409,'A conexão expirou. Reconecte '+provider+'.');
-  if(fresh?.access_token){Object.assign(token,fresh);await statement(env,'UPDATE connections SET encrypted_token=?,expires_at=?,updated_at=? WHERE owner=? AND provider=?',await seal(env,token,owner+':'+provider),Date.now()+Number(fresh.expires_in||3600)*1000,now(),owner,provider).run()}
+  if(fresh?.access_token){Object.assign(token,fresh);await statement(env,'UPDATE connections SET encrypted_token=?,expires_at=?,updated_at=? WHERE owner=? AND provider=?',await seal(env,token,owner+':'+key),Date.now()+Number(fresh.expires_in||3600)*1000,now(),owner,key).run()}
  }
  return {accountId:row.account_id,token:token.access_token,mode:token.auth_mode||provider,scopes:token.granted_scopes||[]};
 }
@@ -155,16 +176,19 @@ export async function publish(env,provider,account,post,containerId){
   response=await external('https://api.x.com/2/tweets',{method:'POST',headers:{...headers,'Content-Type':'application/json'},body:JSON.stringify({text:post.text})});data=await response.json();return data.data?.id;
  }
  if(provider==='linkedin'){
-  response=await external('https://api.linkedin.com/rest/posts',{method:'POST',headers:{...headers,'Content-Type':'application/json','LinkedIn-Version':env.LINKEDIN_VERSION,'X-Restli-Protocol-Version':'2.0.0'},body:JSON.stringify({author:'urn:li:person:'+account.accountId,commentary:post.text,visibility:'PUBLIC',distribution:{feedDistribution:'MAIN_FEED',targetEntities:[],thirdPartyDistributionChannels:[]},lifecycleState:'PUBLISHED',isReshareDisabledByAuthor:false})});return response.headers.get('x-restli-id');
+  response=await external('https://api.linkedin.com/rest/posts',{method:'POST',headers:{...headers,'Content-Type':'application/json','LinkedIn-Version':env.LINKEDIN_VERSION,'X-Restli-Protocol-Version':'2.0.0'},body:JSON.stringify({author:(account.mode==='linkedin_organization'?'urn:li:organization:':'urn:li:person:')+account.accountId,commentary:post.text,visibility:'PUBLIC',distribution:{feedDistribution:'MAIN_FEED',targetEntities:[],thirdPartyDistributionChannels:[]},lifecycleState:'PUBLISHED',isReshareDisabledByAuthor:false})});return response.headers.get('x-restli-id');
  }
  const base=provider==='threads'?'https://graph.threads.net/v1.0':'https://graph.instagram.com/'+env.INSTAGRAM_API_VERSION;
  data=await externalJSON(base+'/'+encodeURIComponent(account.accountId)+(provider==='threads'?'/threads_publish':'/media_publish'),{method:'POST',headers:{...headers,'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({creation_id:containerId})});return data.id;
 }
 export async function metrics(env,owner,job){
- if(job.provider==='instagram')fail(503,'Métricas Instagram Unified Login ainda não habilitadas.');
+ const {provider}=parseKey(job.provider);
+ if(provider==='instagram')fail(503,'Métricas Instagram Unified Login ainda não habilitadas.');
+ if(provider==='facebook')fail(501,'Métricas da Página do Facebook ainda não estão integradas.');
+ if(provider==='linkedin'&&job.provider!==provider)fail(501,'Métricas de página de empresa LinkedIn ainda não estão integradas.');
  const account=await connection(env,owner,job.provider),headers={Authorization:'Bearer '+account.token};
- if(job.provider==='x'){const result=await externalJSON('https://api.x.com/2/tweets/'+encodeURIComponent(job.remote_id)+'?tweet.fields=public_metrics',{headers});return result.data?.public_metrics||{}}
- if(job.provider==='threads'){const result=await externalJSON('https://graph.threads.net/v1.0/'+encodeURIComponent(job.remote_id)+'/insights?metric=views,likes,replies,reposts,quotes',{headers});return result.data}
- if(job.provider==='instagram'){const result=await externalJSON('https://graph.instagram.com/'+env.INSTAGRAM_API_VERSION+'/'+encodeURIComponent(job.remote_id)+'/insights?metric=views,reach,likes,comments,saved,shares',{headers});return result.data}
+ if(provider==='x'){const result=await externalJSON('https://api.x.com/2/tweets/'+encodeURIComponent(job.remote_id)+'?tweet.fields=public_metrics',{headers});return result.data?.public_metrics||{}}
+ if(provider==='threads'){const result=await externalJSON('https://graph.threads.net/v1.0/'+encodeURIComponent(job.remote_id)+'/insights?metric=views,likes,replies,reposts,quotes',{headers});return result.data}
+ if(provider==='instagram'){const result=await externalJSON('https://graph.instagram.com/'+env.INSTAGRAM_API_VERSION+'/'+encodeURIComponent(job.remote_id)+'/insights?metric=views,reach,likes,comments,saved,shares',{headers});return result.data}
  fail(501,'As métricas de posts pessoais LinkedIn dependem de produto e permissões adicionais; ainda não estão integradas.');
 }

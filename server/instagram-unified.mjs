@@ -32,7 +32,10 @@ export async function exchangeUnifiedInstagram(env,code){
   body:new URLSearchParams({client_id:clientId,client_secret:clientSecret,redirect_uri:redirectUri,code})
  });
 }
-export async function identifyUnifiedInstagram(env,token){
+// opts.username: conta esperada da marca. Com várias contas no mesmo login Meta, escolhe só a que casar.
+// opts.allowCwsFallback: mantém a consulta direta legada da CWS (padrão true para compatibilidade).
+export async function identifyUnifiedInstagram(env,token,opts={}){
+ const expected=String(opts.username||'').replace(/^@/,'').toLowerCase(),allowCwsFallback=opts.allowCwsFallback!==false;
  const {clientId,clientSecret,version}=unifiedInstagramConfig(env);
  if(!token?.access_token)fail(502,'A Meta não retornou o token do login unificado.');
  // Verify the Meta app and actual grants before persisting any token.
@@ -58,7 +61,7 @@ export async function identifyUnifiedInstagram(env,token){
   const linked=(Array.isArray(pages.data)?pages.data:[]).map(x=>x.instagram_business_account).filter(x=>x&&/^\d+$/.test(String(x.id||'')));
   candidates.push(...linked);
  }
- if(candidates.length===0){
+ if(candidates.length===0&&allowCwsFallback){
   const expectedId=env.INSTAGRAM_EXPECTED_ACCOUNT_ID||'17841452697239527';
   let direct;
   try{direct=await externalJSON('https://graph.facebook.com/'+version+'/'+encodeURIComponent(expectedId)+'?fields=id,username',{headers:bearer});}
@@ -66,11 +69,17 @@ export async function identifyUnifiedInstagram(env,token){
   if(String(direct.id)!==String(expectedId)||String(direct.username||'').toLowerCase()!=='cws_work')fail(409,'IG_DIRECT_MISMATCH: A conta retornada não corresponde a cws_work.');
   candidates.push({id:String(direct.id),username:direct.username});
  }
+ if(expected&&(candidates.length>1||!allowCwsFallback)){
+  const matching=candidates.filter(x=>String(x.username||'').toLowerCase()===expected);
+  if(matching.length===0)fail(409,'IG_BRAND_NOT_FOUND: A Meta não liberou a conta @'+expected+' neste login. Marque essa conta ao autorizar.');
+  candidates.splice(0,candidates.length,...matching);
+ }
  if(candidates.length!==1||assets.paging?.next)fail(409,'IG_ASSET_MULTIPLE: A Meta retornou várias contas. Selecione uma única conta para o primeiro vínculo.');
  const account=candidates[0];
  // Confirm the selected asset is accessible with this token, instead of trusting the list alone.
  const selected=await externalJSON('https://graph.facebook.com/'+version+'/'+encodeURIComponent(String(account.id))+'?fields=id,username',{headers:bearer});
  if(String(selected.id)!==String(account.id))fail(409,'IG_ASSET_MISMATCH: A Meta não confirmou o identificador da conta selecionada.');
+ if(expected&&!allowCwsFallback&&String(selected.username||'').toLowerCase()!==expected)fail(409,'IG_BRAND_MISMATCH: A conta confirmada pela Meta não é @'+expected+'.');
  const maxMs=253402300799000;
  const absolute=Number(d.expires_at)||0;
  const seconds=Number(token.expires_in)||0;
