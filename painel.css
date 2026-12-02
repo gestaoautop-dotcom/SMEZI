@@ -10,6 +10,7 @@ button:focus-visible,a:focus-visible,textarea:focus-visible{outline:3px solid #9
 h1{font-size:22px;margin:0;line-height:1.2}
 .out{color:var(--mute);font-size:14px;text-decoration:none;padding:10px 4px}
 .hello{margin:4px 0 12px;color:var(--mute);font-size:15px}
+.ownerbar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:0 0 12px}.ownerbar .hint{font-size:13px}
 .kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
 .kpi{background:var(--soft);border-radius:10px;padding:8px 10px}
 .kpi b{display:block;font-size:22px;line-height:1.1}

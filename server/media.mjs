@@ -12,8 +12,9 @@ export function publicMediaURL(env,token){return baseURL(env)+'/m/'+token+'.jpg'
 function view(env,row){return {id:row.id,name:row.name,bytes:row.bytes,createdAt:row.created_at,previewURL:'/api/media/'+row.id,publicURL:publicMediaURL(env,row.public_token)}}
 
 // Corpo binário (image/jpeg). A interface converte qualquer foto para JPEG antes de enviar.
-export async function uploadMedia(request,env,owner){
- if(request.headers.get('Origin')!==baseURL(env))fail(403,'Origem não autorizada.');
+// allowedOrigin: o painel de aprovação envia do próprio domínio (já autenticado pelo Access).
+export async function uploadMedia(request,env,owner,allowedOrigin=baseURL(env)){
+ if(request.headers.get('Origin')!==allowedOrigin)fail(403,'Origem não autorizada.');
  if((request.headers.get('Content-Type')||'').split(';')[0].trim()!=='image/jpeg')fail(415,'Envie a foto em JPEG.');
  const declared=Number(request.headers.get('Content-Length'));
  if(declared>MAX_MEDIA_BYTES)fail(413,'Foto acima de 8 MB.');

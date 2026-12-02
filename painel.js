@@ -125,6 +125,37 @@ document.addEventListener('click',e=>{
  const o=e.target.closest('[data-open]');if(o)open(o.dataset.open,o.dataset.focus==='1');
 });
 
+// Importação (só a dona): manifest.json descreve os posts; as artes vêm junto, pelo nome do arquivo.
+async function toJPEG(file){
+ if(file.type==='image/jpeg'&&file.size<7.5*1024*1024)return file;
+ const bmp=await createImageBitmap(file),max=1440,s=Math.min(1,max/Math.max(bmp.width,bmp.height));
+ const c=document.createElement('canvas');c.width=Math.round(bmp.width*s);c.height=Math.round(bmp.height*s);
+ c.getContext('2d').drawImage(bmp,0,0,c.width,c.height);
+ return new Promise((ok,no)=>c.toBlob(b=>b?ok(b):no(Error('Falha ao converter '+file.name)),'image/jpeg',0.9));
+}
+async function importFiles(files){
+ const byName=new Map([...files].map(f=>[f.name.toLowerCase(),f]));
+ const mf=byName.get('manifest.json');if(!mf)throw Error('Inclua o arquivo manifest.json na seleção.');
+ let manifest;try{manifest=JSON.parse(await mf.text())}catch{throw Error('manifest.json inválido.')}
+ const list=Array.isArray(manifest?.posts)?manifest.posts:[];if(!list.length)throw Error('manifest.json sem posts.');
+ let made=0,skipped=0;
+ for(const [i,p] of list.entries()){
+  if(posts.some(x=>x.title===p.title)){skipped++;continue}
+  toast(`Importando ${i+1} de ${list.length}: ${p.title}`);
+  const ids=[];
+  for(const n of p.images||[]){
+   const f=byName.get(String(n).toLowerCase());if(!f)throw Error('Arte não selecionada: '+n);
+   const r=await fetch('/api/painel/media?name='+encodeURIComponent(n),{method:'POST',credentials:'same-origin',headers:{'Content-Type':'image/jpeg'},body:await toJPEG(f)});
+   const out=await r.json().catch(()=>({}));if(!r.ok)throw Error(out.error||'Falha ao enviar '+n);ids.push(out.id);
+  }
+  const r=await api('/api/painel/posts',{title:p.title,caption:p.caption,plannedAt:p.plannedAt||'',format:p.format||'',teamNote:p.teamNote||'',mediaIds:ids});
+  posts.push(r.post);made++;render();
+ }
+ toast(`Importação concluída: ${made} novo(s)`+(skipped?`, ${skipped} já existia(m).`:'.'));
+}
+$('#importBtn').onclick=()=>$('#importFiles').click();
+$('#importFiles').onchange=e=>{const fs=e.target.files;if(!fs.length)return;busy($('#importBtn'),()=>importFiles(fs)).finally(()=>{e.target.value=''})};
+
 function tab(){
  const t=(location.hash||'#feed').slice(1),ok=['feed','aprovar','agenda'].includes(t)?t:'feed';
  for(const v of ['feed','aprovar','agenda'])$('#v-'+v).classList.toggle('hide',v!==ok);
@@ -137,6 +168,7 @@ async function load(){
   me=await api('/api/painel/me');
   $('#hTitle').textContent=me.brand.label+' · aprovação';document.title=me.brand.label+' · aprovação';
   $('#hello').textContent=me.role==='owner'?`Olá, ${me.name}. Libere para as redes os posts já aprovados.`:`Olá, ${me.name}. Abra um post para aprovar ou pedir ajuste.`;
+  $('#ownerbar').classList.toggle('hide',me.role!=='owner');
   $('#tabs a[data-tab=aprovar]').textContent=me.role==='owner'?'Para liberar':'Para aprovar';
   $('#igUser').textContent=me.brand.instagramUsername||me.brand.label;$('#igName').textContent=me.brand.label;
   $('#avatar').textContent=(me.brand.label||'?').slice(0,3).toUpperCase();
