@@ -2,7 +2,7 @@
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync} from 'node:fs';
 
-export function d1(files=['0001_content_engine.sql','0002_leonardo_ads.sql','0003_conversations_phase1.sql','0004_agents_memory.sql','0005_calendar_batches_automations.sql']){
+export function d1(files=['0001_content_engine.sql','0002_leonardo_ads.sql','0003_conversations_phase1.sql','0004_agents_memory.sql','0005_calendar_batches_automations.sql','0006_painel_aprovacao.sql']){
  const sql=new DatabaseSync(':memory:');
  for(const file of files)sql.exec(readFileSync(new URL('../../migrations/'+file,import.meta.url),'utf8'));
  const DB={prepare(query){return {bind(...args){return {async first(){return sql.prepare(query).get(...args)||null},async all(){return {results:sql.prepare(query).all(...args)}},async run(){return sql.prepare(query).run(...args)},_query:query,_args:args}}}},
