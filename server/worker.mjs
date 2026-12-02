@@ -17,10 +17,13 @@ import {automationsRoute,inboxRoute,inboxBearer,inboxOwner} from './automations.
 import {assistantRoute} from './assistant.mjs';
 import {metaReady,metaAccount,metaCampaigns,metaInsights} from './meta-ads.mjs';
 import {collectAds,historyAds,reviewsAds,decideAds} from './leonardo-ads.mjs';
+import {isPainelHost,painelHost} from './painel.mjs';
 const features=env=>({authentication:authReady(env),database:!!env.DB,backups:!!env.BACKUPS,ai:!!((env.AI||env.ai)&&env.AI_MODEL),publishing:env.PUBLISHING_ENABLED==='true',scheduler:env.SCHEDULER_ENABLED==='true',providers:Object.fromEntries(PROVIDERS.map(p=>[p,providerReady(env,p)])),metaAds:{configured:metaReady(env),mode:'read-only'},media:!!env.MEDIA,automations:{autoReplyEnabled:env.CONVERSATIONS_AUTO_REPLY_ENABLED==='true',inboxDraftTokenConfigured:typeof env.INBOX_DRAFT_TOKEN==='string'&&env.INBOX_DRAFT_TOKEN.length>=32}});
 export async function handle(request,env){
  const url=new URL(request.url),path=url.pathname,method=request.method;
  try{
+  // Domínio do painel de aprovação (ex.: painel.zacseguros.com.br): só a página, as fotos públicas e /api/painel/*.
+  if(isPainelHost(env,url)){if(path.startsWith('/m/'))return await publicMedia(request,env,path.slice(3));return await painelHost(request,env,url)}
   if(path==='/api/webhooks/meta')return await handleConversationWebhook(request,env);
   if(path.startsWith('/r/'))return await trackedRedirect(request,env,path.slice(3));
   if(path.startsWith('/m/'))return await publicMedia(request,env,path.slice(3));

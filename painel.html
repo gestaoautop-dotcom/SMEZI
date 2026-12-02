@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex,nofollow">
+<meta name="theme-color" content="#ffffff">
+<title>Aprovação de conteúdo</title>
+<link rel="stylesheet" href="/painel.css">
+</head>
+<body>
+<header class="top">
+ <div class="brandline">
+  <h1 id="hTitle">Aprovação de conteúdo</h1>
+  <a class="out" href="/cdn-cgi/access/logout">Sair</a>
+ </div>
+ <p class="hello" id="hello">Carregando…</p>
+ <div class="kpis" id="kpis" aria-live="polite"></div>
+ <nav id="tabs" aria-label="Seções">
+  <a href="#feed" data-tab="feed">Feed</a>
+  <a href="#aprovar" data-tab="aprovar">Para aprovar</a>
+  <a href="#agenda" data-tab="agenda">Agenda</a>
+ </nav>
+</header>
+
+<main>
+ <section id="v-feed" class="view">
+  <div class="ig">
+   <div class="ighead">
+    <div class="avatar" id="avatar" aria-hidden="true"></div>
+    <div><b id="igUser"></b><span id="igName"></span></div>
+   </div>
+   <div class="grid" id="grid"></div>
+  </div>
+ </section>
+ <section id="v-aprovar" class="view hide"><div id="pending" class="cards"></div></section>
+ <section id="v-agenda" class="view hide"><div id="agenda"></div></section>
+ <p class="empty hide" id="err" role="alert"></p>
+</main>
+
+<dialog id="dlg" aria-labelledby="pTitle">
+ <div class="dhead">
+  <b id="dUser"></b>
+  <button type="button" class="x" id="close" aria-label="Fechar">✕</button>
+ </div>
+ <div class="car" id="car"></div>
+ <div class="dots" id="dots"></div>
+ <div class="dbody">
+  <p class="cap" id="cap"></p>
+  <div class="meta" id="meta"></div>
+  <h2 id="pTitle"></h2>
+  <span class="pill" id="pill"></span>
+  <div id="notes" class="notes"></div>
+  <div id="form" class="form hide">
+   <label for="note">Observações</label>
+   <textarea id="note" rows="3" placeholder="Opcional para aprovar. Obrigatória para pedir ajuste."></textarea>
+   <div class="acts"><button type="button" class="ok" id="approve">Aprovar</button><button type="button" class="fix" id="adjust">Pedir ajuste</button></div>
+  </div>
+  <div id="release" class="form hide">
+   <p class="hint">Aprovado na versão atual. Seu OK libera o post para as redes sociais.</p>
+   <div class="acts"><button type="button" class="ok" id="releaseBtn">OK, liberar para as redes</button></div>
+  </div>
+  <div id="done" class="done hide" role="status">
+   <b id="doneText"></b>
+   <div class="acts"><button type="button" class="dark" id="next">Próximo post</button><button type="button" id="back">Voltar</button></div>
+  </div>
+ </div>
+</dialog>
+<div class="toast hide" id="toast" role="status" aria-live="polite"></div>
+<script src="/painel.js"></script>
+</body>
+</html>

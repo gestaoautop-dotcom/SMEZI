@@ -135,7 +135,8 @@ $('save').onclick=async e=>{
    const data=await r.json().catch(()=>({}));if(!r.ok)throw Error(data.error||'Falha ao enviar a foto.');mediaId=data.id;
   }
   const overrides=Object.fromEntries([...$('overrides').querySelectorAll('textarea')].filter(t=>t.value.trim()).map(t=>[t.dataset.net,t.value]));
-  const batch=await api('/api/batches',{caption:$('caption').value,networks:nets,overrides,mediaId,plannedAt:new Date(`${$('date').value}T${$('time').value}`).toISOString()});
+  let brand='cws';try{brand=localStorage.getItem('smezi-brand')||'cws'}catch{}
+  const batch=await api('/api/batches',{brand,caption:$('caption').value,networks:nets,overrides,mediaId,plannedAt:new Date(`${$('date').value}T${$('time').value}`).toISOString()});
   $('newMsg').textContent='Salvo como rascunho em cada rede. Revise, aprove e agende no painel do post.';
   $('caption').value='';$('photo').value='';photo=null;$('photoPreview').classList.add('hidden');renderOverrides();
   cursor=new Date(batch.plannedAt);cursor.setDate(1);await loadMonth();openDetail(batches.find(b=>b.id===batch.id)||batch);
