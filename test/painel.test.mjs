@@ -130,3 +130,22 @@ test('a new text version after approval needs a new review before the owner can 
   assert.deepEqual([meta.teamNote,meta.format,meta.brand],['Nova observação','Foto','zac']);
  }finally{calls.restore()}
 });
+
+test('owner imports a post in the painel: JPEG upload and creation; reviewer cannot; duplicates refused',async()=>{
+ const {env}=fixture();resetAccessKeys();
+ const calls=mockFetch([['/cdn-cgi/access/certs',{keys:[jwk]}]]);
+ try{
+  const up=async(email,{type='image/jpeg',origin=PAINEL,body=JPEG}={})=>handle(new Request(PAINEL+'/api/painel/media?name=A-1.jpg',{method:'POST',headers:{'Cf-Access-Jwt-Assertion':await accessToken(email),Origin:origin,'Content-Type':type},body}),env);
+  assert.equal((await up(NAT)).status,403);
+  assert.equal((await up(CAROL,{origin:'https://evil.example'})).status,403);
+  assert.equal((await up(CAROL,{body:new Uint8Array([1,2,3])})).status,415);
+  const m1=await (await up(CAROL)).json(),m2=await (await up(CAROL)).json();
+  assert.equal((await painel(env,NAT,'/api/painel/posts',{title:'X',caption:'c',mediaIds:[m1.id]})).status,403);
+  const r=await painel(env,CAROL,'/api/painel/posts',{title:'A · Vale do Sinos',caption:'Legenda',plannedAt:'',format:'Carrossel',teamNote:'Data a confirmar',mediaIds:[m1.id,m2.id]});
+  assert.equal(r.status,201);const {post}=await r.json();
+  assert.deepEqual([post.status,post.plannedAt,post.media.length,post.format],['aguardando',null,2,'Carrossel']);
+  assert.equal((await painel(env,CAROL,'/api/painel/posts',{title:'A · Vale do Sinos',caption:'Legenda',mediaIds:[m1.id]})).status,409);
+  const dated=await (await painel(env,CAROL,'/api/painel/posts',{title:'B · Suporte',caption:'Legenda',plannedAt:future(),mediaIds:[m1.id]})).json();
+  assert.ok(dated.post.plannedAt);
+ }finally{calls.restore()}
+});

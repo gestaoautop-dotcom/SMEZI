@@ -47,6 +47,12 @@ Passos:
 Neste domínio só respondem a página do painel, as fotos públicas (`/m/…`) e `/api/painel/*`.
 O restante do Leonardo continua só no domínio principal, com o login do GitHub.
 
+## Importar posts (só a dona)
+
+No painel, **Importar posts** → selecionar `manifest.json` + as artes. Cada post do manifest tem
+`title`, `caption`, `plannedAt` (vazio = data a confirmar), `format`, `teamNote` e `images` (nomes dos arquivos).
+PNG é convertido para JPEG no navegador. Títulos já existentes são ignorados.
+
 ## Limites desta versão
 
 - Carrossel: o painel mostra todas as artes, mas a publicação automática no Instagram ainda envia só a capa.

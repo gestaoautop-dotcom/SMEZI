@@ -18,7 +18,8 @@
 import {fail,json,body} from './security.mjs';
 import {statement,audit,now} from './store.mjs';
 import {brand as brandOf} from './brands.mjs';
-import {batchesByBrand,batchDetail,approveBatch,scheduleBatch} from './calendar.mjs';
+import {batchesByBrand,batchDetail,approveBatch,scheduleBatch,createBatch} from './calendar.mjs';
+import {uploadMedia} from './media.mjs';
 
 const ROLES=new Set(['reviewer','owner']);
 const enc=new TextEncoder();
@@ -134,6 +135,12 @@ async function oneBatch(env,owner,id){
 
 export async function painelRoute(request,env,url){
  const path=url.pathname,method=request.method;
+ // Foto enviada pela dona no painel: corpo JPEG (não JSON), mesma origem, login do Access.
+ if(path==='/api/painel/media'&&method==='POST'){
+  const user=await painelUser(request,env);if(user.role!=='owner')fail(403,'Só a administração envia artes.');
+  const m=await uploadMedia(request,env,dataOwner(env),painelOrigin(env));
+  return json({id:m.id,name:m.name},201);
+ }
  if(method==='POST'){
   if(request.headers.get('Origin')!==painelOrigin(env))fail(403,'Origem não autorizada.');
   if(!request.headers.get('Content-Type')?.startsWith('application/json'))fail(415,'Envie JSON.');
@@ -160,6 +167,23 @@ export async function painelRoute(request,env,url){
   await audit(env,owner,'painel_'+decision+':'+user.email,b.id);
   const [after]=await present(env,owner,[await oneBatch(env,owner,b.id)],user);
   return json({post:after});
+ }
+ // Novo post da marca, criado pela dona (importação). Vai para "Aguardando aprovação".
+ if(path==='/api/painel/posts'&&method==='POST'){
+  if(user.role!=='owner')fail(403,'Só a administração cria posts.');
+  const input=await body(request,60000);
+  const title=typeof input?.title==='string'?input.title.trim().slice(0,200):'';
+  if(!title)fail(400,'Informe o título do post.');
+  const ids=Array.isArray(input?.mediaIds)?input.mediaIds:[];
+  if(!ids.length||ids.length>10)fail(400,'Envie de 1 a 10 artes.');
+  const dup=await statement(env,'SELECT id FROM post_batches WHERE owner=? AND brand=? AND title=? LIMIT 1',owner,brandId,title).first();
+  if(dup)fail(409,'Já existe um post com este título.');
+  const dated=typeof input?.plannedAt==='string'&&input.plannedAt.trim()!=='';
+  const b=await createBatch(env,owner,{brand:brandId,title,caption:input?.caption,networks:['Instagram'],mediaId:ids[0],extraMediaIds:ids.slice(1),
+   plannedAt:dated?input.plannedAt:new Date(Date.now()+30*86400000).toISOString(),datePending:!dated,format:input?.format??'',teamNote:input?.teamNote??''});
+  await audit(env,owner,'painel_create:'+user.email,b.id);
+  const [view]=await present(env,owner,[b],user);
+  return json({post:view},201);
  }
  if(path==='/api/painel/release'&&method==='POST'){
   if(user.role!=='owner')fail(403,'Só a administração libera para as redes.');
