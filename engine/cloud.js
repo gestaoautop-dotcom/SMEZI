@@ -4,6 +4,12 @@
  const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
  const labels={x:'X',linkedin:'LinkedIn',instagram:'Instagram',threads:'Threads'};
  let status=null,state=null,syncing=false,syncTimer=null,cloudEnabled=false,merging=false,dirty=false;
+ // Marca ativa (CWS, ZAC…): define quais contas aparecem, conectam e recebem agendamentos.
+ let brandsList=[{id:'cws',label:'CWS'}],activeBrand='cws';
+ try{activeBrand=localStorage.getItem('smezi-brand')||'cws'}catch{}
+ const brandLabel=id=>(brandsList.find(b=>b.id===id)||{label:id}).label;
+ const brandQuery=id=>'?brand='+encodeURIComponent(id||activeBrand);
+ const jobLabel=key=>{const [net,b]=String(key||'').split('@');return (labels[net]||(net==='facebook'?'Facebook':net))+(b?' · '+brandLabel(b):'')};
  const notify=text=>engine.message(text);
  async function api(path,data){
   const response=await fetch('/api/'+path,{method:data===undefined?'GET':'POST',credentials:'same-origin',headers:data===undefined?{}:{'Content-Type':'application/json'},...(data===undefined?{}:{body:JSON.stringify(data)})});
@@ -27,16 +33,19 @@
  async function renderConnectionsV3(){
   const target=el('connectionsV3');if(!target||!status?.user){if(target)target.textContent='Entre com sua conta para consultar a Central de Conexões V3.';return}
   try{
-   const result=await api('channels/v3');
+   try{const list=await api('brands');if(Array.isArray(list.brands)&&list.brands.length)brandsList=list.brands}catch{}
+   if(!brandsList.some(b=>b.id===activeBrand))activeBrand='cws';
+   const result=await api('channels/v3'+brandQuery());
    const stateLabels={connected:'Conta conectada',ready_to_authorize:'Pronto para autorizar',needs_configuration:'Configuração pendente',adapter_pending:'Integração em desenvolvimento'};
-   target.innerHTML='<p class="hint">Oito canais · somente conexões. Publicação e agendamento em massa não estão ativos.</p>'+result.channels.map(c=>{
+   const picker=brandsList.length>1?'<label class="hint">Marca ativa (conexões e agendamentos) <select id="brandPick">'+brandsList.map(b=>'<option value="'+esc(b.id)+'"'+(b.id===activeBrand?' selected':'')+'>'+esc(b.label)+'</option>').join('')+'</select></label>':'';
+   target.innerHTML=picker+'<p class="hint">Contas de '+esc(brandLabel(activeBrand))+'. Cada marca tem as próprias conexões; nada é publicado sem aprovação.</p>'+result.channels.map(c=>{
     const good=c.connected||c.connectEnabled;
-    return '<div class="entry row"><div><strong>'+esc(c.label)+'</strong><span class="hint">'+esc(c.connected?c.accountLabel+' · '+stateLabels.connected:stateLabels[c.state]||c.state)+'</span><p class="hint">'+esc(c.next)+'</p></div><div class="actions">'+(c.connectEnabled?'<button class="btn" data-connect="'+esc(c.id)+'">'+(c.connected?'Reconectar':'Conectar conta')+'</button>':(!c.adapterImplemented?'<span class="tag">Adaptador pendente</span>':'<span class="tag">Credenciais pendentes</span>'))+'</div></div>'
+    return '<div class="entry row"><div><strong>'+esc(c.label)+'</strong><span class="hint">'+esc(c.connected?c.accountLabel+' · '+stateLabels.connected:stateLabels[c.state]||c.state)+'</span><p class="hint">'+esc(c.next)+'</p></div><div class="actions">'+(c.connectEnabled?'<button class="btn" data-connect="'+esc(c.id)+'" data-brand="'+esc(activeBrand)+'">'+(c.connected?'Reconectar':'Conectar conta')+'</button>'+(c.connected&&c.id!=='facebook'?'<button class="btn" data-disconnect="'+esc(c.id)+'" data-brand="'+esc(activeBrand)+'">Desconectar</button>':''):(!c.adapterImplemented?'<span class="tag">Adaptador pendente</span>':'<span class="tag">Credenciais pendentes</span>'))+'</div></div>'
    }).join('');
   }catch(error){target.textContent='Não foi possível consultar a Central V3: '+error.message}
  }
  function renderConnections(){
-  el('connectionsList').innerHTML=Object.entries(labels).map(([provider,label])=>{const conn=state?.connections.find(c=>c.provider===provider);return '<div class="entry row"><div><strong>'+label+'</strong><span class="hint">'+(conn?esc(conn.label)+' · validade: '+esc(new Date(conn.expires_at).toLocaleString('pt-BR')):status?.features.providers[provider]?'Aplicativo configurado; autorize sua conta.':'Aplicativo oficial ainda não configurado.')+'</span></div><div class="actions"><button class="btn" data-connect="'+provider+'" '+(!status?.user||!status.features.providers[provider]?'disabled':'')+'>'+(conn?'Reconectar':'Conectar conta')+'</button>'+(conn?'<button class="btn" data-disconnect="'+provider+'">Desconectar</button>':'')+'</div></div>'}).join('');
+  el('connectionsList').innerHTML=Object.entries(labels).map(([provider,label])=>{const conn=state?.connections.find(c=>c.provider===provider);return '<div class="entry row"><div><strong>'+label+'</strong><span class="hint">'+(conn?esc(conn.label)+' · validade: '+esc(new Date(conn.expires_at).toLocaleString('pt-BR')):status?.features.providers[provider]?'Aplicativo configurado; autorize sua conta.':'Aplicativo oficial ainda não configurado.')+'</span></div><div class="actions"><button class="btn" data-connect="'+provider+'" data-brand="cws" '+(!status?.user||!status.features.providers[provider]?'disabled':'')+'>'+(conn?'Reconectar':'Conectar conta')+'</button>'+(conn?'<button class="btn" data-disconnect="'+provider+'" data-brand="cws">Desconectar</button>':'')+'</div></div>'}).join('');
  }
 
  const metaFormat=(value,style='decimal',currency='BRL')=>{
@@ -139,7 +148,7 @@
   const old=el('clientSource').value;el('clientSource').innerHTML=postOptions();el('clientSource').value=old;el('linkPost').innerHTML=postOptions();
   el('clientsList').innerHTML=state.clients.length?state.clients.map(c=>'<div class="entry"><strong>'+esc(c.name)+'</strong><span class="tag">'+esc(c.stage)+'</span><p class="hint">'+esc(c.project)+' · '+esc(c.email)+'</p><p class="small">'+esc(c.notes)+'</p><button class="btn" data-client="'+esc(c.id)+'">Editar contato</button> <button class="btn" data-history="'+esc(c.id)+'">Ver histórico</button></div>').join(''):'<p class="muted">Nenhum contato registrado. Comece por uma conversa real.</p>';
   const states={pending:'Na fila',preparing:'Preparando mídia',publishing:'Enviando',published:'Publicado',uncertain:'Entrega não confirmada · verificar na rede',failed:'Falhou',cancelled:'Cancelado'};
-  el('jobsList').innerHTML='<h2>Fila no servidor</h2><p class="hint">Último sinal do agendador: '+esc(state.schedulerLastSeen?new Date(state.schedulerLastSeen).toLocaleString('pt-BR'):'ainda não recebido')+'</p>'+(state.jobs.length?state.jobs.map(j=>'<div class="entry"><strong>'+esc(labels[j.provider])+' · '+esc(states[j.status]||j.status)+'</strong><div class="hint">'+esc(new Date(j.scheduled_at).toLocaleString('pt-BR'))+' · '+esc(j.error||j.remote_id||'Aguardando envio')+'</div>'+(j.status==='pending'?'<button class="btn" data-cancel-job="'+esc(j.id)+'">Cancelar envio</button>':'')+(j.status==='published'?'<button class="btn" data-metrics="'+esc(j.id)+'">Atualizar métricas</button>':'')+'</div>').join(''):'<p class="hint">Nenhum envio automático agendado.</p>');
+  el('jobsList').innerHTML='<h2>Fila no servidor</h2><p class="hint">Último sinal do agendador: '+esc(state.schedulerLastSeen?new Date(state.schedulerLastSeen).toLocaleString('pt-BR'):'ainda não recebido')+'</p>'+(state.jobs.length?state.jobs.map(j=>'<div class="entry"><strong>'+esc(jobLabel(j.provider))+' · '+esc(states[j.status]||j.status)+'</strong><div class="hint">'+esc(new Date(j.scheduled_at).toLocaleString('pt-BR'))+' · '+esc(j.error||j.remote_id||'Aguardando envio')+'</div>'+(j.status==='pending'?'<button class="btn" data-cancel-job="'+esc(j.id)+'">Cancelar envio</button>':'')+(j.status==='published'?'<button class="btn" data-metrics="'+esc(j.id)+'">Atualizar métricas</button>':'')+'</div>').join(''):'<p class="hint">Nenhum envio automático agendado.</p>');
   el('linksList').innerHTML=state.links.map(l=>'<div class="entry"><strong>'+esc(l.clicks)+' acesso(s)</strong><div class="hint">'+esc(l.target)+'</div></div>').join('');
   el('metricsList').innerHTML='<h2>Métricas coletadas</h2>'+(state.metrics.length?state.metrics.map(m=>'<div class="entry"><span class="hint">Coleta: '+esc(new Date(m.collected_at).toLocaleString('pt-BR'))+'</span><pre class="post small">'+esc(JSON.stringify(JSON.parse(m.payload),null,2))+'</pre></div>').join(''):'<p class="hint">Nenhuma métrica coletada. Os números serão lidos das APIs após uma publicação real.</p>');
   refreshActions();
@@ -164,16 +173,17 @@
    const date=button.parentElement.querySelector('[data-cloud-date]')?.value;
    await syncNow();
    if(button.dataset.cloudAct==='approve'){await api('approve',{recordId:button.dataset.record});notify('Versão exata aprovada no servidor. Escolha uma data para enviá-la à fila.')}
-   if(button.dataset.cloudAct==='schedule'){if(!date)throw Error('Escolha a data e o horário junto ao conteúdo.');await api('jobs',{recordId:button.dataset.record,scheduledAt:new Date(date).toISOString()});notify('Publicação aprovada incluída na fila automática.')}
+   if(button.dataset.cloudAct==='schedule'){if(!date)throw Error('Escolha a data e o horário junto ao conteúdo.');await api('jobs',{recordId:button.dataset.record,brand:activeBrand,scheduledAt:new Date(date).toISOString()});notify('Publicação aprovada incluída na fila automática de '+brandLabel(activeBrand)+'.')}
    await loadState();
   });
-  if(button.dataset.connect)action(button,async()=>{const provider=button.dataset.connect;const result=await api('social/'+provider+'/connect',{});if(provider==='facebook'){await loadState();notify('Página CWS conectada após validação da Meta. Nenhum post foi enviado.')}else location.assign(result.url)});
-  if(button.dataset.disconnect)action(button,async()=>{await api('social/'+button.dataset.disconnect+'/disconnect',{});await loadState();notify('Conexão removida e envios pendentes cancelados. Você também pode revogar o aplicativo na rede social.')});
+  if(button.dataset.connect)action(button,async()=>{const provider=button.dataset.connect,b=button.dataset.brand||activeBrand;const result=await api('social/'+provider+'/connect'+brandQuery(b),{});if(provider==='facebook'){await loadState();notify('Página '+(result.accountLabel||brandLabel(b))+' conectada após validação da Meta. Nenhum post foi enviado.')}else location.assign(result.url)});
+  if(button.dataset.disconnect)action(button,async()=>{await api('social/'+button.dataset.disconnect+'/disconnect'+brandQuery(button.dataset.brand),{});await loadState();notify('Conexão removida e envios pendentes cancelados. Você também pode revogar o aplicativo na rede social.')});
   if(button.dataset.cancelJob)action(button,async()=>{await api('jobs/'+button.dataset.cancelJob+'/cancel',{});await loadState()});
   if(button.dataset.metrics)action(button,async()=>{await api('metrics',{jobId:button.dataset.metrics});await loadState();notify('Métricas oficiais atualizadas.')});
   if(button.dataset.restoreCloud)action(button,async()=>{const result=await api('backups/restore',{key:button.dataset.restoreCloud});engine.mergeCloud(result.data);await loadState();notify('Conteúdo recuperado sem apagar versões atuais.')});
   if(button.dataset.client){const c=state.clients.find(x=>x.id===button.dataset.client);if(!c)return;for(const [id,key] of Object.entries({clientId:'id',clientName:'name',clientEmail:'email',clientStage:'stage',clientSource:'source_post_id',clientProject:'project',clientNotes:'notes'}))el(id).value=c[key]||'';}
   if(button.dataset.history)action(button,async()=>{const history=await api('clients/'+encodeURIComponent(button.dataset.history)+'/history');el('clientHistory').textContent=history.map(x=>new Date(x.created_at).toLocaleString('pt-BR')+'\n'+JSON.stringify(JSON.parse(x.payload),null,2)).join('\n\n')});
  });
+ document.addEventListener('change',event=>{if(event.target.id!=='brandPick')return;activeBrand=event.target.value;try{localStorage.setItem('smezi-brand',activeBrand)}catch{}renderConnectionsV3();notify('Marca ativa: '+brandLabel(activeBrand)+'. Conexões e novos agendamentos usam esta marca.')});
  globalThis.SmeziCloud={refreshActions,changed};refresh();
 })();

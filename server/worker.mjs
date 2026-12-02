@@ -1,7 +1,8 @@
 import {AppError,fail,json,identity,sameOrigin,body,baseURL,secretEqual,random} from './security.mjs';
 import {handleConversationWebhook} from './conversations-webhook.mjs';
 import {channelRegistry} from './channels-v3.mjs';
-import {connectCwsPage} from './facebook-pages.mjs';
+import {connectBrandPage} from './facebook-pages.mjs';
+import {DEFAULT_BRAND,brand,brandList,connectionKey,parseKey} from './brands.mjs';
 import {socialRead} from './social-read.mjs';
 import {authReady,authConfiguration,login,callback,logout} from './auth.mjs';
 import {database,statement,snapshot,sync,approve,saveClient,createBackup,quota,now} from './store.mjs';
@@ -96,11 +97,15 @@ export async function handle(request,env){
    const stages=new Set(['callback_received','token_exchanged','account_verified','connection_saved','verification_failed_permissions_or_token','verification_failed_account_asset','verification_failed_meta_graph_response','verification_failed_verification_unknown']);
    return json({stages:rows.results.filter(x=>stages.has(x.record_id)).map(x=>({stage:x.record_id,at:x.at})),credentialsExposed:false,publishingEnabled:false});
   }
-  if(path==='/api/social/facebook/connect'&&method==='POST')return json(await connectCwsPage(env,owner));
+  if(path==='/api/brands'&&method==='GET')return json({brands:brandList(env),default:DEFAULT_BRAND});
+  if(path==='/api/social/facebook/connect'&&method==='POST')return json(await connectBrandPage(env,owner,url.searchParams.get('brand')||DEFAULT_BRAND));
   if(path==='/api/social/read'&&method==='GET')return json(await socialRead(env,owner));
   if(path==='/api/channels/v3'&&method==='GET'){
+   const b=brand(env,url.searchParams.get('brand')||DEFAULT_BRAND);
    const rows=await statement(env,'SELECT provider,label,expires_at FROM connections WHERE owner=?',owner).all();
-   const response=json({version:3,publishingEnabled:false,channels:channelRegistry(env,rows.results)});
+   // Só as conexões da marca pedida, com a chave reduzida ao nome da rede.
+   const own=rows.results.flatMap(r=>{try{const k=parseKey(r.provider);return k.brand===b.id?[{...r,provider:k.provider}]:[]}catch{return []}});
+   const response=json({version:3,brand:b.id,publishingEnabled:false,channels:channelRegistry(env,own)});
    response.headers.set('Cache-Control','no-store');return response;
   }
   if(path==='/api/meta/account'&&method==='GET')return json(await metaAccount(env));
@@ -153,10 +158,11 @@ export async function handle(request,env){
   const social=path.match(/^\/api\/social\/(x|linkedin|instagram|threads)\/(connect|callback|disconnect)$/);
   if(social){
    const [,provider,action]=social;
-   if(action==='connect'&&method==='POST'){const result=await connect(env,owner,provider);const response=json({url:result.url});response.headers.set('Set-Cookie',result.cookie);return response;}
+   const brandId=url.searchParams.get('brand')||DEFAULT_BRAND,key=connectionKey(provider,brand(env,brandId).id);
+   if(action==='connect'&&method==='POST'){const result=await connect(env,owner,provider,brandId);const response=json({url:result.url});response.headers.set('Set-Cookie',result.cookie);return response;}
    if(action==='callback'&&method==='GET')return await socialCallback(request,env,owner,provider);
    if(action==='disconnect'&&method==='POST'){
-    await database(env).batch([statement(env,'DELETE FROM connections WHERE owner=? AND provider=?',owner,provider),statement(env,"UPDATE jobs SET status='cancelled',error='Conexão removida.',updated_at=? WHERE owner=? AND provider=? AND status='pending'",now(),owner,provider)]);return json({ok:true});
+    await database(env).batch([statement(env,'DELETE FROM connections WHERE owner=? AND provider=?',owner,key),statement(env,"UPDATE jobs SET status='cancelled',error='Conexão removida.',updated_at=? WHERE owner=? AND provider=? AND status='pending'",now(),owner,key)]);return json({ok:true});
    }
   }
   if(path==='/api/metrics'&&method==='POST'){
